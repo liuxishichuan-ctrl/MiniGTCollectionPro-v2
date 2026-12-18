@@ -1,0 +1,26 @@
+# Swift Package のビルド結果
+MiniGTCore/.build/
+MiniGTCore/.swiftpm/
+MiniGTCore/Package.resolved
+
+# テスト結果（必要なものだけ手で残す）
+TestResults/
+
+# XcodeGen が作るもの
+MiniGTCollectionPro.xcodeproj/
+Config/Info.plist
+
+# Xcode
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+.DS_Store
+Thumbs.db
+
+# GitHub Actions（ci/ のスクリプト）が作るもの
+build/
+dist/
+logs/
+*.ipa
+__pycache__/

@@ -1,0 +1,22 @@
+# 改行コードを固定する（Windows で編集・push しても macOS ランナーで動くように）
+*.sh     text eol=lf
+*.py     text eol=lf
+*.yml    text eol=lf
+*.swift  text eol=lf
+*.md     text eol=lf
+*.ts     text eol=lf
+*.tsx    text eol=lf
+*.mjs    text eol=lf
+*.js     text eol=lf
+*.json   text eol=lf
+*.css    text eol=lf
+*.html   text eol=lf
+*.webmanifest text eol=lf
+*.png    binary
+*.sql    text eol=lf
+*.csv    text eol=lf
+# Windows 用のスクリプトは CRLF のまま
+*.ps1    text eol=crlf
+*.bat    text eol=crlf
+# テストで使うバイト列そのものなので変換しない
+*.ipa    binary

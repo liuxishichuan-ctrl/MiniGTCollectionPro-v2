@@ -1,0 +1,160 @@
+# MINI GT Collection Pro - テスト → iOS ビルド → IPA 作成（GitHub の macOS ランナーで実行）
+#
+# Mac を持たずに Windows だけで進めるためのワークフロー。
+# GitHub の Actions タブから「Run workflow」を押して手動で実行する（push では動かない＝無料枠を勝手に使わない）。
+#
+# 流れ（どこかで失敗したら、その先は実行しない）：
+#   1. IPA 検査スクリプトの自己テスト（数秒）
+#   2. 共通ロジック MiniGTCore 125件（mac-test.sh。Windows と同じテスト）
+#   3. XcodeGen で Xcode プロジェクトを作る
+#   4. SwiftData を使うアプリ側テスト 18件（iPhone シミュレーター）
+#   5. iPhone 実機用の Release ビルド（署名なし）→ IPA 作成 → IPA の中身を検査
+#   6. IPA を Artifacts に保存（7日間）
+# 結果のログは成功・失敗にかかわらず Artifacts に保存し、実行画面の Summary に表も出す。
+#
+# 署名はしない。Apple ID のパスワードや証明書は GitHub に一切保存しない。
+# 署名と iPhone へのインストールは Windows の Sideloadly で行う（README「Windows だけで iPhone に入れる」）。
+#
+# 状態：このワークフローはまだ一度も GitHub で実行していない（未検証）。初回の結果で直す前提。
+name: iOS build (tests → IPA)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_tests:
+        description: "テストを実行する（外すと IPA だけを作り、テストは「未実施」と記録）"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+# 同じブランチで重ねて実行したら古い方を止める（無料枠の節約）
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 使いたい Xcode。ランナーに無ければ標準の Xcode のまま進め、ログにその旨を書く
+  XCODE_VERSION: "26.6"
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+
+jobs:
+  build:
+    # 名前を固定する（macos-latest は時期によって中身が変わるため）
+    runs-on: macos-26
+    # 想定は 15〜25 分。止まったときに無料枠を使い切らないよう上限をつける
+    timeout-minutes: 45
+    steps:
+      # Windows から push したファイルは実行権限が付かないことがあるため、スクリプトは bash で呼ぶ
+      - uses: actions/checkout@v6
+
+      - name: Xcode を選ぶ
+        run: |
+          if [ -d "/Applications/Xcode_${XCODE_VERSION}.app" ]; then
+            sudo xcode-select -s "/Applications/Xcode_${XCODE_VERSION}.app"
+          else
+            echo "::warning::Xcode ${XCODE_VERSION} がランナーにありません。標準の Xcode で続けます"
+            ls -d /Applications/Xcode*.app || true
+          fi
+          mkdir -p logs
+          {
+            echo "ランナー: ${RUNNER_OS} ${ImageOS:-} ${ImageVersion:-}"
+            sw_vers
+            xcodebuild -version
+            swift --version 2>&1 | head -n 1
+          } | tee logs/environment.txt
+
+      - name: IPA 検査スクリプトの自己テスト
+        run: python3 ci/test_check_ipa.py
+
+      - name: 共通ロジック MiniGTCore（125件）
+        id: core
+        if: ${{ inputs.run_tests }}
+        run: bash ./mac-test.sh
+
+      - name: XcodeGen で Xcode プロジェクトを作る
+        run: |
+          brew install xcodegen
+          xcodegen --version | tee -a logs/environment.txt
+          xcodegen generate
+
+      - name: アプリ側テスト SwiftData（18件・シミュレーター）
+        id: app
+        if: ${{ inputs.run_tests }}
+        run: bash ci/run-app-tests.sh
+
+      - name: Release ビルド・IPA 作成・IPA の検査
+        id: ipa
+        run: bash ci/build-ipa.sh
+
+      - name: IPA を保存
+        if: ${{ steps.ipa.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: MiniGTCollectionPro-ipa-run${{ github.run_number }}
+          path: |
+            dist/*.ipa
+            dist/ipa-check.txt
+            dist/SHA256.txt
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: ログとテスト結果を保存
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: logs-run${{ github.run_number }}
+          path: |
+            logs/
+            TestResults/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: 失敗したテストの詳細（xcresult）を保存
+        if: ${{ failure() && steps.app.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: app-tests-xcresult-run${{ github.run_number }}
+          path: build/AppTests.xcresult
+          retention-days: 7
+          if-no-files-found: ignore
+
+      - name: 結果の表
+        if: ${{ always() }}
+        env:
+          CORE: ${{ steps.core.outcome }}
+          APP: ${{ steps.app.outcome }}
+          IPA: ${{ steps.ipa.outcome }}
+        run: |
+          label() {
+            case "$1" in
+              success) echo "成功" ;;
+              failure) echo "失敗" ;;
+              cancelled) echo "中止" ;;
+              *) echo "未実施" ;;
+            esac
+          }
+          # 結果ファイルから1項目だけ取り出す（無ければ空）
+          pick() { [ -f "$1" ] && sed -nE "$2" "$1" | head -n 1 || true; }
+          # shellcheck disable=SC2012
+          CORE_FILE="$(ls -t TestResults/mac-test-*.txt 2>/dev/null | head -n 1 || true)"
+          # shellcheck disable=SC2012
+          APP_FILE="$(ls -t TestResults/app-tests-*.txt 2>/dev/null | head -n 1 || true)"
+          {
+            echo "## MINI GT Collection Pro ビルド結果"
+            echo
+            echo "| 工程 | 結果 | 詳細 |"
+            echo "| --- | --- | --- |"
+            CORE_N="$(pick "$CORE_FILE" 's/^成功 +: *([0-9]+).*/\1/p')"
+            DIGEST="$(pick "$CORE_FILE" 's/^OS間一致の確認値 *: *([0-9a-f]{16}).*/\1/p')"
+            APP_N="$(pick "$APP_FILE" 's/^成功 ([0-9]+) \/ 失敗 ([0-9]+) \/ スキップ ([0-9]+).*合計 ([0-9]+)$/成功 \1・失敗 \2・スキップ \3（合計 \4）/p')"
+            IPA_J="$(pick dist/ipa-check.txt 's/^判定：(.*)$/\1/p')"
+            echo "| 共通ロジック MiniGTCore（macOS） | $(label "$CORE") | ${CORE_N:+成功 ${CORE_N}件}${DIGEST:+ / 確認値 ${DIGEST}} |"
+            echo "| SwiftData 18件（シミュレーター） | $(label "$APP") | ${APP_N} |"
+            echo "| Release ビルド・IPA | $(label "$IPA") | ${IPA_J:+IPA 検査 ${IPA_J}} |"
+            echo "| iPhone 実機での動作 | 未実施 | GitHub では確認できません。Sideloadly で入れて確認 |"
+            echo
+            echo "IPA は「Artifacts」の MiniGTCollectionPro-ipa-run${GITHUB_RUN_NUMBER}（7日で消えます）。"
+          } >> "$GITHUB_STEP_SUMMARY"
