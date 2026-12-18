@@ -1,0 +1,64 @@
+# MINI GT Collection Pro（Web 版）をテストして GitHub Pages に公開する。
+#
+# 状態：未検証（一度も GitHub で実行していない）。Actions タブから手動（Run workflow）で実行する。
+# 事前に：リポジトリの Settings → Pages → Build and deployment の Source を「GitHub Actions」にする。
+# GitHub Pages は公開リポジトリなら無料。非公開リポジトリで使うには有料プランが必要。
+# 公開されるのはアプリのプログラムだけで、ユーザーのデータ（コレクション）は各自のブラウザの中にあり、公開されない。
+name: Web app (tests → GitHub Pages)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: web-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: パッケージを入れる
+        run: npm ci
+      - name: 単体テスト（共通ロジック124件・データ保存18件・Web 版の追加分）
+        run: node scripts/run-tests.mjs
+      - name: ビルド（公開場所 /リポジトリ名/ に合わせる）
+        run: npm run build
+        env:
+          VITE_BASE_PATH: /${{ github.event.repository.name }}/
+      - name: テスト結果を保存
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: web-test-results-run${{ github.run_number }}
+          path: web/TestResults/
+          retention-days: 7
+          if-no-files-found: warn
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

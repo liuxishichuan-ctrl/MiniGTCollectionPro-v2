@@ -1,0 +1,66 @@
+name: MiniGTCollectionPro
+options:
+  bundleIdPrefix: com.yourname.minigt
+  deploymentTarget:
+    iOS: "17.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    # Xcode が受け付ける値は 4.0 / 4.2 / 5.0 / 6.0。Swift 6 の厳格な並行性チェックは使わない
+    SWIFT_VERSION: "5.0"
+    # Xcode の Signing & Capabilities で自分の Team を選ぶか、ここに Team ID を入れる
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+packages:
+  # 共通ロジック（Windows でもテストするもの）。iPhone アプリとテストはここの同じコードを使う
+  MiniGTCore:
+    path: MiniGTCore
+targets:
+  MiniGTCollectionPro:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Resources
+    dependencies:
+      - package: MiniGTCore
+    info:
+      # Sources の外に置く（ソースとして二重に取り込まれないように）。xcodegen generate で生成される
+      path: Config/Info.plist
+      properties:
+        CFBundleDisplayName: MINI GT Pro
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+        UIUserInterfaceStyle: Dark
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.yourname.minigt.collectionpro
+        TARGETED_DEVICE_FAMILY: "1"
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+  MiniGTCollectionProTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: MiniGTCollectionPro
+      # MiniGTCore はアプリ経由で読み込む（テストにも直接リンクすると同じコードが2重に入るため）
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.yourname.minigt.collectionpro.tests
+schemes:
+  MiniGTCollectionPro:
+    build:
+      targets:
+        MiniGTCollectionPro: all
+        MiniGTCollectionProTests: [test]
+    test:
+      targets:
+        - MiniGTCollectionProTests

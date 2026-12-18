@@ -1,0 +1,65 @@
+# 共通ロジック（MiniGTCore）のテストを GitHub Actions で実行する。
+#
+# 状態：GitHub Actions 上では未検証（一度も実行していない）。
+# ローカルの Windows 11 + Swift 6.4.4 では windows-test.ps1 が動くことを確認済み（2026-12-19、82件中81件成功・1件失敗、失敗は修正済み）。
+# ただし GitHub のランナーで Swift のインストールが通るかは確認できていないため、push では動かさず、
+# Actions タブから手動（workflow_dispatch）で実行する設定にしている。
+# 初回の手動実行でインストールとテストが完了したことを確認してから、on: に push / pull_request を足すこと。
+#
+# - Windows：Swift を公式の WinGet パッケージ（Swift.Toolchain）で入れる。ランナーには Visual Studio 2022 が入っている前提。
+#   winget がランナーにない・PATH が通らないなどで失敗する可能性がある（WINDOWS_TEST.md の「CI の制限」参照）。
+# - Linux：Docker Hub の公式 swift イメージで同じテストを実行する（Windows の結果と見比べる用）。
+name: MiniGTCore tests
+
+on:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install Swift (official WinGet package)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Write-Error "winget がこのランナーにありません。WINDOWS_TEST.md の「CI の制限」を参照してください。"
+            exit 1
+          }
+          winget install --id Swift.Toolchain -e --source winget --accept-source-agreements --accept-package-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run MiniGTCore tests
+        shell: pwsh
+        run: |
+          # インストール後の PATH をこのステップに反映する
+          $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')
+          swift --version
+          .\windows-test.ps1
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-test-results
+          path: TestResults/
+          if-no-files-found: warn
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: swift:6.0
+    steps:
+      - uses: actions/checkout@v6
+      - name: Run MiniGTCore tests
+        run: ./mac-test.sh
+        shell: bash
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-test-results
+          path: TestResults/
+          if-no-files-found: warn
